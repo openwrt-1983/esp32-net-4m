@@ -1,0 +1,7 @@
+{
+  "name": "arduino-libhelix",
+  "version": "0.9.4",
+  "headers": ["MP3DecoderHelix.h"],
+  "frameworks": "arduino",
+  "platforms": ["espressif32"]
+}

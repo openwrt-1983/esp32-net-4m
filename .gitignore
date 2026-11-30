@@ -1,0 +1,14 @@
+.pio/
+.pioenv/
+.vscode/
+.tmp/
+.pipcache/
+*.pyc
+__pycache__/
+# 固件是构建产物，按第 24 条走 GitHub Releases，不纳入源码仓库
+out/
+# 编译日志是临时产物，不进仓库
+build*.log
+# 接线图素材（实物照/透视校正失败品）仅本地留档，不进仓库
+docs/esp32-board-product.png
+docs/esp32-board-real.jpg
