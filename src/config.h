@@ -64,10 +64,11 @@
 
 // ---------- 三按键（模拟 EC11 编码器：点/逆时针/顺时针）----------
 // 独立按键按下时分别触发一次对应动作，替代旋转编码器。
-// 引脚选空闲 GPIO：逆时针=GPIO4、顺时针=GPIO12、点=GPIO15（与 OLED/I2S/编码器不冲突）。
+// 引脚选安全普通 GPIO（避开启动 strapping 脚 0/2/12/15 与 flash 6-11）：
+// 逆时针=GPIO4、顺时针=GPIO18、点=GPIO19（与 OLED/I2S/编码器不冲突）。
 #define PIN_BTN_CCW       4    // 逆时针：菜单/列表上移、播放界面音量减
-#define PIN_BTN_CW        12   // 顺时针：菜单/列表下移、播放界面音量加
-#define PIN_BTN_PRESS     15   // 点：短按 SW 行为（播放下一台 / 进入界面）
+#define PIN_BTN_CW        18   // 顺时针：菜单/列表下移、播放界面音量加
+#define PIN_BTN_PRESS     19   // 点：短按 SW 行为（播放下一台 / 进入界面）
 #define BTN_DEBOUNCE_MS   60   // 按键防抖最小间隔，防止按住时连续触发太快
 
 // I2S 数字音频（MAX98357）硬件默认引脚，按 Ka-Radio32 电路图：
