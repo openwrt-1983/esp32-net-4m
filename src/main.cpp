@@ -104,7 +104,11 @@
 #include <Wire.h>
 #include <WiFiManager.h>
 #include <Adafruit_GFX.h>
+#ifdef OLED_128x32
+#include <Adafruit_SSD1306.h>
+#else
 #include <Adafruit_SH1106.h>
+#endif
 
 // 音频解码已拆到独立模块 audio_player.cpp（该模块 include 慢编译的模板头文件）。
 // 本文件只 include 轻量接口 audio_player.h，改网页/显示时不会重编音频模块。
@@ -122,7 +126,11 @@
 #include <SPIFFS.h>
 
 // ---------- 对象 ----------
+#ifdef OLED_128x32
+Adafruit_SSD1306 display(OLED_WIDTH, OLED_HEIGHT, &Wire, -1);  // 0.91 寸 SSD1306：128×32
+#else
 Adafruit_SH1106 display(-1);  // 0.96 寸 SH1106 OLED：128×64（I2C，reset=-1）
+#endif
 WiFiManager wifiManager;
 
 // ---------- 状态 ----------
@@ -192,12 +200,17 @@ void applyVolume() {
 // 2026-11-30：OLED 已接入 GB2312 一级 12×12 中文点阵（oled_cn.cpp），
 // UTF-8 中文台名/曲名可正常显示；ASCII 仍走 Adafruit 5×7 字库。
 void showSplash(const char *l1, const char *l2) {
-  // 0.96 寸屏 128×64，两行中文（12px 高）放中部 y=20 / y=36
+  // 128×64：两行中文放中部 y=20 / y=36；128×32：y=4 / y=18
+#ifdef OLED_128x32
+  int y1 = 4, y2 = 18;
+#else
+  int y1 = 20, y2 = 36;
+#endif
   display.clearDisplay();
   display.setTextColor(WHITE);
   display.setTextSize(1);
-  OledCn::drawText(display, 0, 20, String(l1), OLED_WIDTH);
-  OledCn::drawText(display, 0, 36, String(l2), OLED_WIDTH);
+  OledCn::drawText(display, 0, y1, String(l1), OLED_WIDTH);
+  OledCn::drawText(display, 0, y2, String(l2), OLED_WIDTH);
   display.display();
 }
 
@@ -211,14 +224,18 @@ static void drawNetMenu() {
   OledCn::drawText(display, 0, 0, "网络播放", OLED_WIDTH);
   display.drawLine(0, 13, 127, 13, WHITE);
 
-  // 以 menuIdx 为中心取 3 行窗口；光标行用左侧 ">" + 下划线标记
-  // （不用反显块：OledCn 中文固定画白色，白底反显会导致中文看不见）
-  int first = menuIdx - 1;
+  // 128×64：3 行窗口(y=15/27/39) + 底部状态行 y=54；128×32：2 行窗口(y=12/24) + 状态 y=28
+#ifdef OLED_128x32
+  const int rows = 2, rowY0 = 12, statusY = 28;
+#else
+  const int rows = 3, rowY0 = 15, statusY = 54;
+#endif
+  int first = menuIdx - (rows - 1);
   if (first < 0) first = 0;
-  if (first > NET_MENU_COUNT - 3) first = NET_MENU_COUNT - 3;
-  for (int i = 0; i < 3; i++) {
+  if (first > NET_MENU_COUNT - rows) first = NET_MENU_COUNT - rows;
+  for (int i = 0; i < rows; i++) {
     int item = first + i;
-    int y = 15 + i * 12;
+    int y = rowY0 + i * 12;
     if (item == menuIdx) {
       display.setCursor(2, y + 4);
       display.print(">");
@@ -228,12 +245,12 @@ static void drawNetMenu() {
       OledCn::drawText(display, 14, y, NET_MENU_ITEMS[item], OLED_WIDTH - 16);
     }
   }
-  display.setCursor(2, 54);
+  display.setCursor(2, statusY);
   display.print(menuIdx + 1); display.print("/"); display.print(NET_MENU_COUNT);
   // R197 诊断：右侧显示编码器原始计数(E)与按键电平(S)。
   // 转编码器 E 应变化、按下 S 应从 1 变 0；都不变=接线/硬件问题，
   // E 变但光标不动=软件分派问题。排查完可去掉这两行恢复原提示。
-  display.setCursor(58, 54);
+  display.setCursor(58, statusY);
   display.print("E"); display.print(encPos);
   display.print(" S"); display.print(digitalRead(encPins.sw) ? 1 : 0);
   display.display();
@@ -251,13 +268,18 @@ static void drawStationList() {
   display.setCursor(92, 5);
   display.print(stationIdx + 1); display.print("/"); display.print(n);
   display.drawLine(0, 13, 127, 13, WHITE);
-  int first = stationIdx - 1;
+#ifdef OLED_128x32
+  const int rows = 2, rowY0 = 12, hintY = 28;
+#else
+  const int rows = 3, rowY0 = 15, hintY = 52;
+#endif
+  int first = stationIdx - (rows - 1);
   if (first < 0) first = 0;
   // R196：台数少于 3 时 n-3 为负，会把 first 算成负数导致列表错位/空行。
-  if (n > 3 && first > n - 3) first = n - 3;
-  for (int i = 0; i < 3 && first + i < n; i++) {
+  if (n > rows && first > n - rows) first = n - rows;
+  for (int i = 0; i < rows && first + i < n; i++) {
     int item = first + i;
-    int y = 15 + i * 12;
+    int y = rowY0 + i * 12;
     if (item == stationIdx) {
       display.setCursor(2, y + 4);
       display.print(">");
@@ -269,7 +291,7 @@ static void drawStationList() {
     }
   }
   // R196：中文用中文字库绘制，不能用 display.print()
-  OledCn::drawText(display, 2, 52, String("按播放 长按返回"), 128);
+  OledCn::drawText(display, 2, hintY, String("按播放 长按返回"), 128);
   display.display();
 }
 
@@ -280,6 +302,19 @@ static void drawInfo() {
   display.setTextSize(1);
   OledCn::drawText(display, 0, 0, NET_MENU_ITEMS[infoFrom], OLED_WIDTH);
   display.drawLine(0, 13, 127, 13, WHITE);
+#ifdef OLED_128x32
+  // 128×32：标题下只放两行 y=12 / y=24
+  if (infoFrom == 10) {  // 提示：操作说明
+    OledCn::drawText(display, 0, 12, "长按回播放/进菜单", OLED_WIDTH);
+    OledCn::drawText(display, 0, 24, "播放:转=音量 按=下一台", OLED_WIDTH);
+  } else if (infoFrom == 0) {  // 最近播放：显示当前台
+    OledCn::drawText(display, 0, 12, "当前:", OLED_WIDTH);
+    OledCn::drawText(display, 0, 24, Stations::name(RadioAudio::currentIndex()), OLED_WIDTH);
+  } else {
+    OledCn::drawText(display, 0, 12, "本固件暂不支持", OLED_WIDTH);
+    OledCn::drawText(display, 0, 24, "仅网络收音机可用", OLED_WIDTH);
+  }
+#else
   if (infoFrom == 10) {  // 提示：操作说明
     OledCn::drawText(display, 0, 18, "长按回播放/进菜单", OLED_WIDTH);
     OledCn::drawText(display, 0, 32, "播放:转=音量 按=下一台", OLED_WIDTH);
@@ -293,6 +328,7 @@ static void drawInfo() {
     OledCn::drawText(display, 0, 36, "仅网络收音机可用", OLED_WIDTH);
     OledCn::drawText(display, 0, 52, "按/长按返回", OLED_WIDTH);
   }
+#endif
   display.display();
 }
 
@@ -320,17 +356,31 @@ void drawUI() {
 
   display.drawLine(0, 13, 127, 13, WHITE);
 
-  // 曲名：按屏幕像素宽度切成三行，UTF-8 中文不再被 asciiOnly 丢掉
+  // 曲名：按屏幕像素宽度切行，UTF-8 中文不再被 asciiOnly 丢掉
+  // 128×64 切三行(y=16/28/40)；128×32 只切两行(y=12/24)
+#ifdef OLED_128x32
+  const int titleRows = 2, titleY0 = 12;
+#else
+  const int titleRows = 3, titleY0 = 16;
+#endif
   String title = RadioAudio::streamTitle();
   int pos = 0;
-  for (int row = 0; row < 3; row++) {
+  for (int row = 0; row < titleRows; row++) {
     int n = OledCn::bytesForWidth(title, pos, OLED_WIDTH);
     if (n <= 0) break;
-    OledCn::drawText(display, 0, 16 + row * 12, title.substring(pos, pos + n), OLED_WIDTH);
+    OledCn::drawText(display, 0, titleY0 + row * 12, title.substring(pos, pos + n), OLED_WIDTH);
     pos += n;
     if (pos >= title.length()) break;
   }
 
+#ifdef OLED_128x32
+  // 128×32：底部直接音量条 + 状态（y=26）
+  OledCn::drawText(display, 0, 26, String("V"), 10);
+  display.drawRect(10, 27, 84, 6, WHITE);
+  display.fillRect(11, 28, (82 * volumePct) / 100, 4, WHITE);
+  display.setCursor(98, 26);
+  display.print(RadioAudio::isActive() ? "PLAY" : "CONN");
+#else
   display.drawLine(0, 53, 127, 53, WHITE);
 
   // 音量条（右侧留给播放状态）
@@ -339,6 +389,7 @@ void drawUI() {
   display.fillRect(11, 58, (82 * volumePct) / 100, 4, WHITE);
   display.setCursor(98, 56);
   display.print(RadioAudio::isActive() ? "PLAY" : "CONN");
+#endif
 
   display.display();
 }
@@ -393,8 +444,13 @@ void setup() {
   // R192：SSD1306 支持 400 kHz。默认 100 kHz 刷一屏 128×64 要 ~80 ms，
   // 比 I2S DMA 的缓冲还长，是偶发卡顿的重要来源；400 kHz 降到 ~20 ms。
   Wire.setClock(400000);
+#ifdef OLED_128x32
+  if (!display.begin(SSD1306_SWITCHCAPVCC, OLED_ADDR)) {
+    display.begin(SSD1306_SWITCHCAPVCC, 0x3D);  // 少数屏地址是 0x3D
+#else
   if (!display.begin(SH1106_SWITCHCAPVCC, OLED_ADDR)) {
     display.begin(SH1106_SWITCHCAPVCC, 0x3D);  // 少数屏地址是 0x3D
+#endif
   }
   showSplash("BOOTING", "ESP32 WEBRADIO");
 

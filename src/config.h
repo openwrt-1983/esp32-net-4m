@@ -80,9 +80,14 @@
 #define PIN_I2S_BCK       26
 #define PIN_I2S_DIN       22
 
-// OLED 分辨率（0.96 寸 = 128×64）
+// OLED 分辨率：默认 0.96 寸 128×64；编译加 -DOLED_128x32 则切 0.91 寸 128×32
+#ifdef OLED_128x32
+#define OLED_WIDTH        128
+#define OLED_HEIGHT       32
+#else
 #define OLED_WIDTH        128
 #define OLED_HEIGHT       64
+#endif
 
 // ---------- 电台列表 ----------
 // 全部是实测可访问的 http MP3 流（不需要 HTTPS，ESP32 不吃 TLS 的亏）
