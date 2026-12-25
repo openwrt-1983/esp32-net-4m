@@ -104,7 +104,7 @@
 #include <Wire.h>
 #include <WiFiManager.h>
 #include <Adafruit_GFX.h>
-#include <Adafruit_SSD1306.h>
+#include <Adafruit_SH1106.h>
 
 // 音频解码已拆到独立模块 audio_player.cpp（该模块 include 慢编译的模板头文件）。
 // 本文件只 include 轻量接口 audio_player.h，改网页/显示时不会重编音频模块。
@@ -122,7 +122,7 @@
 #include <SPIFFS.h>
 
 // ---------- 对象 ----------
-Adafruit_SSD1306 display(OLED_WIDTH, OLED_HEIGHT, &Wire, -1);  // 0.96 寸 OLED：128×64
+Adafruit_SH1106 display(-1);  // 0.96 寸 SH1106 OLED：128×64（I2C，reset=-1）
 WiFiManager wifiManager;
 
 // ---------- 状态 ----------
@@ -380,6 +380,10 @@ void setup() {
   pinMode(encPins.a, encMode);
   pinMode(encPins.b, encMode);
   pinMode(encPins.sw, encMode);
+  // 三按键模拟编码器：上拉，按下为低电平
+  pinMode(PIN_BTN_CCW, INPUT_PULLUP);
+  pinMode(PIN_BTN_CW, INPUT_PULLUP);
+  pinMode(PIN_BTN_PRESS, INPUT_PULLUP);
   AppLog::logf("[enc] 引脚 A=%d B=%d SW=%d 模式=%s",
                encPins.a, encPins.b, encPins.sw, EncoderCfg::modeName(encPins.pullup));
   // R197：弃用中断，改主循环轮询 pollEncoder()（见 loop 开头）。
@@ -389,8 +393,8 @@ void setup() {
   // R192：SSD1306 支持 400 kHz。默认 100 kHz 刷一屏 128×64 要 ~80 ms，
   // 比 I2S DMA 的缓冲还长，是偶发卡顿的重要来源；400 kHz 降到 ~20 ms。
   Wire.setClock(400000);
-  if (!display.begin(SSD1306_SWITCHCAPVCC, OLED_ADDR)) {
-    display.begin(SSD1306_SWITCHCAPVCC, 0x3D);  // 少数屏地址是 0x3D
+  if (!display.begin(SH1106_SWITCHCAPVCC, OLED_ADDR)) {
+    display.begin(SH1106_SWITCHCAPVCC, 0x3D);  // 少数屏地址是 0x3D
   }
   showSplash("BOOTING", "ESP32 WEBRADIO");
 
@@ -473,11 +477,77 @@ void setup() {
   needRedraw = true;
 }
 
+// ---------- 三按键模拟编码器（点/逆时针/顺时针）----------
+// 复用 EC11 的旋转/短按分派逻辑，按键按下时触发一次对应动作。
+static void applyRotateDelta(int delta) {
+  if (delta == 0) return;
+  if (uiMode == UI_NETMENU) {
+    menuIdx += delta;
+    while (menuIdx < 0) menuIdx += NET_MENU_COUNT;
+    while (menuIdx >= NET_MENU_COUNT) menuIdx -= NET_MENU_COUNT;
+  } else if (uiMode == UI_STATIONS) {
+    int n = Stations::count();
+    stationIdx += delta;
+    if (stationIdx < 0) stationIdx = 0;
+    if (stationIdx >= n) stationIdx = n - 1;
+  } else if (uiMode == UI_PLAYING) {
+    volumePct += delta * VOLUME_STEP;
+    if (volumePct < 0) volumePct = 0;
+    if (volumePct > 100) volumePct = 100;
+    applyVolume();
+    AppLog::logf("[btn] 音量 %d%%", volumePct);
+  }
+  needRedraw = true;
+}
+
+static void handleEncoderShortPress() {
+  if (uiMode == UI_NETMENU) {
+    infoFrom = menuIdx;
+    if (menuIdx == NET_RADIO_ROW) {
+      stationIdx = RadioAudio::currentIndex();
+      uiMode = UI_STATIONS;
+    } else {
+      uiMode = UI_INFO;
+    }
+  } else if (uiMode == UI_STATIONS) {
+    RadioAudio::playAsync(stationIdx);
+    AppLog::logf("[btn] 播放 %s", Stations::name(stationIdx));
+    uiMode = UI_PLAYING;
+  } else if (uiMode == UI_INFO) {
+    uiMode = infoFrom == NET_RADIO_ROW ? UI_STATIONS : UI_NETMENU;
+  } else {  // UI_PLAYING
+    RadioAudio::next();
+    AppLog::logf("[btn] 下一台 -> %s", Stations::name(RadioAudio::currentIndex()));
+  }
+  needRedraw = true;
+}
+
 // ---------- loop ----------
 void loop() {
   // R197：编码器改用纯轮询，放最前面——先采样 A/B，再处理音频/网页/按键。
   //      这样即使后面某处偶发阻塞，本轮编码器状态也已采到。
   pollEncoder();
+
+  // 三按键模拟编码器：点/逆时针/顺时针（按下触发一次动作）
+  static unsigned long lastBtnMs = 0;
+  static bool cwLast = false, ccwLast = false, pressLast = false;
+  unsigned long nowMs = millis();
+  bool cwDown  = (digitalRead(PIN_BTN_CW)   == LOW);
+  bool ccwDown = (digitalRead(PIN_BTN_CCW) == LOW);
+  bool prsDown = (digitalRead(PIN_BTN_PRESS) == LOW);
+  if (cwDown && !cwLast && nowMs - lastBtnMs >= BTN_DEBOUNCE_MS) {
+    applyRotateDelta(1);   // 顺时针：菜单/列表下移、播放界面音量加
+    lastBtnMs = nowMs;
+  }
+  if (ccwDown && !ccwLast && nowMs - lastBtnMs >= BTN_DEBOUNCE_MS) {
+    applyRotateDelta(-1);  // 逆时针：菜单/列表上移、播放界面音量减
+    lastBtnMs = nowMs;
+  }
+  if (prsDown && !pressLast && nowMs - lastBtnMs >= BTN_DEBOUNCE_MS) {
+    handleEncoderShortPress();  // 点：短按 SW 行为
+    lastBtnMs = nowMs;
+  }
+  cwLast = cwDown; ccwLast = ccwDown; pressLast = prsDown;
 
   // 0) R198：音频已整体移入后台 audioTask（建流+解码+断流换台），
   //    主循环只调这个空函数保留兼容。HLS 拉分片再慢也不会堵住编码器/按键/屏幕。
@@ -490,29 +560,8 @@ void loop() {
   // 2) EC11 旋转：菜单/列表里移动光标，播放界面里调音量
   static int lastEnc = 0;
   int curEnc = encPos;
-  if (curEnc != lastEnc) {
-    int delta = curEnc - lastEnc;
-    lastEnc = curEnc;
-    if (delta != 0) {
-      if (uiMode == UI_NETMENU) {
-        menuIdx += delta;
-        while (menuIdx < 0) menuIdx += NET_MENU_COUNT;
-        while (menuIdx >= NET_MENU_COUNT) menuIdx -= NET_MENU_COUNT;
-      } else if (uiMode == UI_STATIONS) {
-        int n = Stations::count();
-        stationIdx += delta;
-        if (stationIdx < 0) stationIdx = 0;
-        if (stationIdx >= n) stationIdx = n - 1;
-      } else if (uiMode == UI_PLAYING) {
-        volumePct += delta * VOLUME_STEP;
-        if (volumePct < 0) volumePct = 0;
-        if (volumePct > 100) volumePct = 100;
-        applyVolume();
-        AppLog::logf("[enc] 音量 %d%%", volumePct);
-      }
-      needRedraw = true;
-    }
-  }
+  applyRotateDelta(curEnc - lastEnc);
+  lastEnc = curEnc;
 
   // 3) EC11 按键：短按 / 长按 1.2 秒，按当前界面分派（R199：兼容上拉/下拉两种接法）
   static bool btnLast = false;
@@ -536,26 +585,7 @@ void loop() {
     needRedraw = true;
   }
   if (!btn && btnLast && !longFired) {
-    // 短按：按界面分派
-    if (uiMode == UI_NETMENU) {
-      infoFrom = menuIdx;
-      if (menuIdx == NET_RADIO_ROW) {
-        stationIdx = RadioAudio::currentIndex();
-        uiMode = UI_STATIONS;
-      } else {
-        uiMode = UI_INFO;
-      }
-    } else if (uiMode == UI_STATIONS) {
-      RadioAudio::playAsync(stationIdx);
-      AppLog::logf("[enc] 播放 %s", Stations::name(stationIdx));
-      uiMode = UI_PLAYING;
-    } else if (uiMode == UI_INFO) {
-      uiMode = infoFrom == NET_RADIO_ROW ? UI_STATIONS : UI_NETMENU;
-    } else {  // UI_PLAYING
-      RadioAudio::next();
-      AppLog::logf("[enc] 下一台 -> %s", Stations::name(RadioAudio::currentIndex()));
-    }
-    needRedraw = true;
+    handleEncoderShortPress();
   }
   btnLast = btn;
 
