@@ -308,7 +308,8 @@ void RadioAudio::begin() {
   // R192：I2S DMA 缓冲从默认 6×512 帧（约 70 ms）加到 12×512 帧（约 140 ms）。
   // 单描述符 512 帧×2ch×2B=2048B，未超 IDF 4092B 上限；加个数不加长度。
   // 这样 OLED 刷新 / 网页请求短暂占用 CPU 时，DMA 仍有音频可播。
-  cfg.buffer_count = 12;
+  // 内存紧张时回调到 6×512（原默认），给 HLS AAC 的 SBR 解码器腾内存。
+  cfg.buffer_count = 6;
   cfg.sample_rate = 44100;
   cfg.bits_per_sample = 16;
   cfg.channels = 2;
@@ -320,14 +321,15 @@ void RadioAudio::begin() {
   hlsPlayer.setMetadataCallback(onMetadata);
 
   // R192 抗卡顿缓冲（全部用片内 SRAM，符合禁用 PSRAM 约束）：
-  //  - MP3：后台预取 8×2048 = 16 KB，吸收网络抖动；
-  //  - HLS：分片缓冲 1024×2 → 2048×4 = 8 KB；
+  //  - MP3：后台预取 4×2048 = 8 KB，吸收网络抖动；
+  //  - HLS：分片缓冲 2048×2 = 4 KB；
   //  - 软件搬运缓冲：1024 → 2048 B，减少 copy() 次数。
-  icyStream.setBufferSize(2048, 8);
-  hlsStream.setBufferSize(2048, 4);
+  // 内存紧张时调小，给 HLS AAC 的 SBR 解码器（约 50KB）腾出连续内存。
+  icyStream.setBufferSize(2048, 4);
+  hlsStream.setBufferSize(2048, 2);
   player.setBufferSize(2048);
   hlsPlayer.setBufferSize(2048);
-  AppLog::logf("[audio] 抗卡顿缓冲: MP3预取16KB HLS8KB I2S-DMA12");
+  AppLog::logf("[audio] 抗卡顿缓冲: MP3预取8KB HLS4KB I2S-DMA6");
 
   // 说明：这两个 setTimeout 实际只写 Arduino Stream 的 _timeout，库的
   // readBytes() 不走它；真实网络超时由库内部和下面的断流换台负责。
